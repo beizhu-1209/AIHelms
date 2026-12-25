@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.deps import get_db, require_permission
-from exceptions import NotFoundError, ConflictError
+from exceptions import ConflictError, ForbiddenError, NotFoundError
 from models.user import (
     CreateUserRequest,
     UpdateUserRequest,
@@ -117,6 +117,8 @@ async def reset_user_password(
         await user_service.reset_password(session, user_id, req.new_password)
     except NotFoundError:
         raise HTTPException(status_code=404, detail="用户不存在")
+    except ForbiddenError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     return {"code": 200, "message": "密码重置成功", "data": None}
 
 

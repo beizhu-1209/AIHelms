@@ -1,9 +1,10 @@
-from repositories.usage_log_repo import (
+from repositories.llm_log_repo import (
     _current_llm_model_names,
     _is_current_llm_model,
 )
-from services.usage_log_service import _llm_cost_breakdown
-from tasks.llm_log_tasks import _billable_prompt_tokens, _parse_cache_tokens
+from services.llm_log_service import _llm_cost_breakdown
+from tasks.llm_log_rows import billable_prompt_tokens as _billable_prompt_tokens
+from tasks.llm_log_rows import parse_cache_tokens as _parse_cache_tokens
 
 
 def test_llm_log_cost_deepseek_cached_tokens_are_subtracted() -> None:

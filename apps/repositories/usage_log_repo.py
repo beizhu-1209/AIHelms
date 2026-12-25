@@ -1,234 +1,28 @@
-"""使用日志查询 Repository（LLM / MCP / Skill / Agent 4 类）。
+"""使用日志查询 Repository（MCP / Skill / Agent，及各类日志共用的关联资源加载）。
+
+LLM 调用日志见 llm_log_repo。
 
 仅查询；写入由对应同步任务或埋点处理。
 """
 
 from datetime import datetime
 
-from sqlalchemy import distinct, func, or_, select
+from sqlalchemy import distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.db import (
     Agent,
     AgentUsageLog,
     AiKey,
-    Credential,
     Department,
-    LlmCallLog,
     McpCallLog,
     McpServer,
-    Model,
     ModelDeployment,
     Skill,
     SkillUsageLog,
     User,
     UserDepartment,
 )
-
-# ────────────── LLM ──────────────
-
-_ANTHROPIC_MODEL_SUFFIX = "(Anthropic)"
-
-
-def _llm_model_lookup_names(model_name: str) -> set[str]:
-    names = {model_name}
-    if model_name.endswith(_ANTHROPIC_MODEL_SUFFIX):
-        names.add(model_name[: -len(_ANTHROPIC_MODEL_SUFFIX)])
-    for name in list(names):
-        if "/" in name:
-            names.add(name.split("/", 1)[1])
-    return {name for name in names if name}
-
-
-def _normalized_llm_model_names(model_names: set[str]) -> set[str]:
-    names: set[str] = set()
-    for model_name in model_names:
-        lookup_names = _llm_model_lookup_names(str(model_name).strip())
-        names.update(name.lower() for name in lookup_names)
-    return names
-
-
-def _is_current_llm_model(model_name: str, current_model_names: set[str]) -> bool:
-    return bool(
-        _normalized_llm_model_names({model_name})
-        & _normalized_llm_model_names(current_model_names)
-    )
-
-
-def _routable_deployment_condition():
-    return (
-        Model.is_active.is_(True),
-        ModelDeployment.is_active.is_(True),
-        or_(
-            ModelDeployment.credential_id.is_(None),
-            Credential.is_active.is_(True),
-        ),
-    )
-
-
-def _current_llm_model_names(
-    model_rows: list[tuple[str | None, str | None, dict | None]],
-) -> set[str]:
-    names: set[str] = set()
-    for model_id, model_name, litellm_params in model_rows:
-        if model_id:
-            names.add(model_id)
-        if model_name:
-            names.add(model_name)
-        if isinstance(litellm_params, dict):
-            litellm_model = litellm_params.get("model")
-            if litellm_model:
-                names.add(str(litellm_model))
-    return names
-
-
-def _is_active_llm_model_option(
-    model_name: str, id_active_model_names: set[str], current_model_names: set[str]
-) -> bool:
-    if model_name in id_active_model_names:
-        return True
-    return _is_current_llm_model(model_name, current_model_names)
-
-
-def _apply_llm_filters(
-    stmt,
-    start_time,
-    end_time,
-    user_id,
-    ai_key_id,
-    model,
-    models,
-    provider,
-    status,
-):
-    if start_time is not None:
-        stmt = stmt.where(LlmCallLog.started_at >= start_time)
-    if end_time is not None:
-        stmt = stmt.where(LlmCallLog.started_at <= end_time)
-    if user_id is not None:
-        stmt = stmt.where(LlmCallLog.user_id == user_id)
-    if ai_key_id is not None:
-        stmt = stmt.where(LlmCallLog.ai_key_id == ai_key_id)
-    if models:
-        stmt = stmt.where(LlmCallLog.model.in_(models))
-    elif model:
-        stmt = stmt.where(LlmCallLog.model == model)
-    if provider:
-        stmt = stmt.where(LlmCallLog.provider == provider)
-    if status == "success":
-        stmt = stmt.where(LlmCallLog.status == "success")
-    elif status == "failure":
-        stmt = stmt.where(LlmCallLog.status != "success")
-    return stmt
-
-
-async def find_llm_logs(
-    session: AsyncSession,
-    page: int,
-    page_size: int,
-    start_time: datetime | None = None,
-    end_time: datetime | None = None,
-    user_id: int | None = None,
-    ai_key_id: int | None = None,
-    model: str | None = None,
-    models: list[str] | None = None,
-    provider: str | None = None,
-    status: str | None = None,
-) -> list[LlmCallLog]:
-    stmt = select(LlmCallLog).order_by(LlmCallLog.started_at.desc())
-    stmt = _apply_llm_filters(
-        stmt, start_time, end_time, user_id, ai_key_id, model, models, provider, status
-    )
-    offset = (page - 1) * page_size
-    stmt = stmt.limit(page_size).offset(offset)
-    result = await session.execute(stmt)
-    return list(result.scalars().all())
-
-
-async def count_llm_logs(
-    session: AsyncSession,
-    start_time: datetime | None = None,
-    end_time: datetime | None = None,
-    user_id: int | None = None,
-    ai_key_id: int | None = None,
-    model: str | None = None,
-    models: list[str] | None = None,
-    provider: str | None = None,
-    status: str | None = None,
-) -> int:
-    stmt = select(func.count(LlmCallLog.id))
-    stmt = _apply_llm_filters(
-        stmt, start_time, end_time, user_id, ai_key_id, model, models, provider, status
-    )
-    result = await session.execute(stmt)
-    return result.scalar_one()
-
-
-async def find_llm_log_by_id(session: AsyncSession, log_id: int) -> LlmCallLog | None:
-    result = await session.execute(select(LlmCallLog).where(LlmCallLog.id == log_id))
-    return result.scalar_one_or_none()
-
-
-async def llm_log_filters(session: AsyncSession) -> dict:
-    actors = (await session.execute(
-        select(distinct(LlmCallLog.user_id)).where(LlmCallLog.user_id.isnot(None))
-    )).scalars().all()
-    keys = (await session.execute(
-        select(distinct(LlmCallLog.ai_key_id)).where(LlmCallLog.ai_key_id.isnot(None))
-    )).scalars().all()
-    models = (await session.execute(
-        select(distinct(LlmCallLog.model)).order_by(LlmCallLog.model)
-    )).scalars().all()
-    providers = (await session.execute(
-        select(distinct(LlmCallLog.provider))
-        .where(LlmCallLog.provider.isnot(None))
-        .order_by(LlmCallLog.provider)
-    )).scalars().all()
-    user_key_pairs = (
-        await session.execute(
-            select(LlmCallLog.user_id, LlmCallLog.ai_key_id)
-            .where(
-                LlmCallLog.user_id.isnot(None),
-                LlmCallLog.ai_key_id.isnot(None),
-            )
-            .distinct()
-        )
-    ).all()
-    routable_conditions = _routable_deployment_condition()
-    id_active_model_names = set((await session.execute(
-        select(distinct(LlmCallLog.model))
-        .join(ModelDeployment, LlmCallLog.deployment_id == ModelDeployment.id)
-        .join(Model, Model.id == ModelDeployment.model_id)
-        .outerjoin(Credential, Credential.id == ModelDeployment.credential_id)
-        .where(*routable_conditions)
-    )).scalars().all())
-    current_model_rows = (await session.execute(
-        select(Model.model_id, Model.name, ModelDeployment.litellm_params)
-        .join(ModelDeployment, ModelDeployment.model_id == Model.id)
-        .outerjoin(Credential, Credential.id == ModelDeployment.credential_id)
-        .where(*routable_conditions)
-    )).all()
-    current_model_names = _current_llm_model_names(current_model_rows)
-    return {
-        "user_ids": [u for u in actors if u],
-        "ai_key_ids": [k for k in keys if k],
-        "models": [
-            {
-                "value": m,
-                "active": _is_active_llm_model_option(
-                    m, id_active_model_names, current_model_names
-                ),
-            }
-            for m in models
-            if m
-        ],
-        "providers": [p for p in providers if p],
-        "user_key_pairs": [
-            (int(user_id), int(ai_key_id))
-            for user_id, ai_key_id in user_key_pairs
-        ],
-    }
-
 
 # ────────────── MCP ──────────────
 

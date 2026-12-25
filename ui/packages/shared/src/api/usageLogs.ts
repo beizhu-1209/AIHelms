@@ -3,6 +3,7 @@ import type {
   AgentLog,
   AgentLogFilters,
   LlmLog,
+  LlmLogContent,
   LlmLogDetail,
   LlmLogFilters,
   LogListResult,
@@ -27,6 +28,7 @@ export interface LlmLogQuery extends CommonQuery {
   models?: string
   provider?: string
   status?: 'success' | 'failure'
+  client?: string
 }
 
 export interface McpLogQuery extends CommonQuery {
@@ -52,6 +54,10 @@ export function getLlmLogs(query: LlmLogQuery = {}): Promise<LogListResult<LlmLo
 
 export function getLlmLogById(id: number): Promise<LlmLogDetail> {
   return request<LlmLogDetail>(`/api/v1/usage-logs/llm/${id}`)
+}
+
+export function getLlmLogContent(id: number): Promise<LlmLogContent> {
+  return request<LlmLogContent>(`/api/v1/usage-logs/llm/${id}/content`)
 }
 
 export function getLlmLogFilters(): Promise<LlmLogFilters> {

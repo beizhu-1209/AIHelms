@@ -90,6 +90,7 @@ Pagination: `data` contains `items`, `total`, `page`, `page_size`.
 - Route lazy loading, auth pages use `meta.requiresAuth`
 - File ≤500 lines, template ≤100 lines
 - No `var`, no `==`, no `console.log`
+- 增删依赖只用 `npm install/uninstall <pkg>`，不手工改 `package-lock.json`；未改 package.json 时 lockfile 不应出现 diff
 
 **Naming**: PascalCase components/types, camelCase functions/variables, `use` prefix composables, `handle` prefix event handlers
 
@@ -114,6 +115,7 @@ Pagination: `data` contains `items`, `total`, `page`, `page_size`.
 - API paths: plural nouns, kebab-case (`/api/v1/api-keys`)
 - When database schema changes, both `init.sql` and a new numbered migration must be updated; migration files are committed. Migrations must be idempotent (IF NOT EXISTS / ON CONFLICT DO NOTHING), additive-only (no DROP), and never reuse or modify an existing number
 - Run `./dev/migrate` before committing to verify migrations execute correctly
+- Exception: non-additive structural changes (RENAME, DROP NOT NULL, table split) or long-running data moves go through a standalone script under `docker/db/` run during downtime. The numbered migration file may be an executable no-op placeholder; the script owns completion verification and writes a separate completion record. Example: `split-llm-logs.sh` + `019_split_llm_call_logs.sql`
 
 ## LiteLLM
 

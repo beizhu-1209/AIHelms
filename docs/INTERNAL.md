@@ -322,7 +322,8 @@ cp .env.example .env   # 修改密码、密钥等
 docker compose up -d   # 直接拉镜像启动，无需本地构建
 ```
 
-迁移：
+### 服务器迁移
+
 1. 手工将`.env`、`data/` 原样复制到新服务器
 2. 数据库迁移
 ```bash

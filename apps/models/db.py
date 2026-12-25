@@ -508,6 +508,8 @@ class McpCallLog(Base):
 
 
 class LlmCallLog(Base):
+    """调用信息。正文在 LlmCallContent，两表按 id 一一对应。"""
+
     __tablename__ = "llm_call_logs"
     __table_args__ = {"schema": "aihelms"}
 
@@ -532,11 +534,58 @@ class LlmCallLog(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     session_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    client: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    client_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    requester_ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    workspace: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    task: Mapped[str | None] = mapped_column(String(255), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
-    messages: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-    response: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-    metadata_: Mapped[dict] = mapped_column("metadata", JSONB, default=dict)
     synced_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class LlmCallContent(Base):
+    """调用内容（请求/返回正文与 LiteLLM 原始 metadata），id 等于 llm_call_logs.id。
+
+    表由原 llm_call_logs 改名而来，保留的历史调用信息列不再读写，ORM 只映射这四列。
+    """
+
+    __tablename__ = "llm_call_contents"
+    __table_args__ = {"schema": "aihelms"}
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    messages: Mapped[dict | list | None] = mapped_column(JSONB, nullable=True)
+    response: Mapped[dict | list | None] = mapped_column(JSONB, nullable=True)
+    metadata_: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
+
+
+class LlmClientRule(Base):
+    """客户端识别规则：按 User-Agent 或上报的客户端名匹配，规则只对新同步的日志生效。"""
+
+    __tablename__ = "llm_client_rules"
+    __table_args__ = {"schema": "aihelms"}
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    client: Mapped[str] = mapped_column(String(64), nullable=False)
+    # 明确识别到的形态：cli / desktop；无法判断时为空
+    client_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    match_source: Mapped[str] = mapped_column(String(20), nullable=False)
+    pattern: Mapped[str] = mapped_column(String(255), nullable=False)
+    version_pattern: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class LlmLogSyncSkip(Base):
+    """同步时因数据异常无法入库而跳过的 SpendLogs 记录，供排查。"""
+
+    __tablename__ = "llm_log_sync_skips"
+    __table_args__ = {"schema": "aihelms"}
+
+    request_id: Mapped[str] = mapped_column(String(500), primary_key=True)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    skipped_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class SkillUsageLog(Base):

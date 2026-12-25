@@ -57,6 +57,13 @@ async def _insert_spend_log(
 
 async def _cleanup(session) -> None:
     await session.execute(
+        text(
+            "DELETE FROM aihelms.llm_call_contents WHERE id IN "
+            "(SELECT id FROM aihelms.llm_call_logs WHERE request_id LIKE :p)"
+        ),
+        {"p": f"{TEST_PREFIX}%"},
+    )
+    await session.execute(
         text("DELETE FROM aihelms.llm_call_logs WHERE request_id LIKE :p"),
         {"p": f"{TEST_PREFIX}%"},
     )
@@ -104,7 +111,10 @@ async def _set_cursor_before_window(session) -> None:
 async def _read_messages(factory, request_id: str) -> object:
     async with factory() as session:
         result = await session.execute(
-            text("SELECT messages FROM aihelms.llm_call_logs WHERE request_id = :rid"),
+            text(
+                "SELECT c.messages FROM aihelms.llm_call_logs l "
+                "JOIN aihelms.llm_call_contents c ON c.id = l.id WHERE l.request_id = :rid"
+            ),
             {"rid": request_id},
         )
         return result.scalar_one()

@@ -23,18 +23,22 @@ interface Props {
   info: InfoItem[]
   jsonBlocks?: JsonBlock[]
   contentHidden?: boolean
+  contentLoading?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
   jsonBlocks: () => [],
+  contentLoading: false,
 })
 
 const emit = defineEmits<{
   close: []
 }>()
 
+const CONTENT_PREVIEW_LIMIT = 100_000
 const copiedIdx = ref<number | null>(null)
 const expanded = ref<Record<number, boolean>>({})
+const fullTextVisible = ref<Record<number, boolean>>({})
 
 function close(): void {
   emit('close')
@@ -74,17 +78,29 @@ function formatValue(value: unknown): string {
 }
 
 const formattedBlocks = computed(() =>
-  (props.contentHidden ? [] : props.jsonBlocks).map((block, idx) => ({
-    label: block.label,
-    text: formatValue(block.value),
-    isEmpty: block.value === null || block.value === undefined || block.value === '',
-    isExpanded: expanded.value[idx] ?? !block.collapsed,
-  }))
+  (props.contentHidden ? [] : props.jsonBlocks).map((block, idx) => {
+    const text = formatValue(block.value)
+    const isTruncated = text.length > CONTENT_PREVIEW_LIMIT
+    return {
+      label: block.label,
+      fullText: text,
+      displayText: isTruncated && !fullTextVisible.value[idx]
+        ? `${text.slice(0, CONTENT_PREVIEW_LIMIT)}\n\n……内容过长，已截断显示`
+        : text,
+      isTruncated,
+      isEmpty: block.value === null || block.value === undefined || block.value === '',
+      isExpanded: expanded.value[idx] ?? !block.collapsed,
+    }
+  })
 )
 
 function toggleBlock(idx: number, defaultExpanded: boolean): void {
   const current = expanded.value[idx] ?? defaultExpanded
   expanded.value[idx] = !current
+}
+
+function showFullText(idx: number): void {
+  fullTextVisible.value[idx] = true
 }
 
 async function handleCopy(idx: number, text: string): Promise<void> {
@@ -145,8 +161,10 @@ async function handleCopy(idx: number, text: string): Promise<void> {
           </div>
         </div>
 
+        <div v-if="contentLoading" class="py-8 text-center text-sm text-slate-500">正文加载中...</div>
         <div
           v-for="(block, idx) in formattedBlocks"
+          v-else
           :key="block.label"
           class="mb-4 overflow-hidden rounded-lg border border-slate-200 bg-white"
         >
@@ -163,16 +181,22 @@ async function handleCopy(idx: number, text: string): Promise<void> {
               v-if="!block.isEmpty"
               class="flex items-center gap-1 rounded p-1 text-xs text-slate-500 transition-colors hover:bg-slate-200 hover:text-slate-700"
               :title="copiedIdx === idx ? '已复制' : '复制'"
-              @click.stop="handleCopy(idx, block.text)"
+              @click.stop="handleCopy(idx, block.fullText)"
             >
               <Check v-if="copiedIdx === idx" class="h-3.5 w-3.5 text-green-600" />
               <Copy v-else class="h-3.5 w-3.5" />
             </button>
           </div>
-          <pre
-            v-if="block.isExpanded"
-            class="m-0 max-h-[50vh] overflow-auto whitespace-pre-wrap break-all rounded-b-lg bg-slate-900 p-4 font-mono text-xs leading-relaxed text-green-300"
-          >{{ block.isEmpty ? '空' : block.text }}</pre>
+          <template v-if="block.isExpanded">
+            <pre
+              class="m-0 max-h-[50vh] overflow-auto whitespace-pre-wrap break-all rounded-b-lg bg-slate-900 p-4 font-mono text-xs leading-relaxed text-green-300"
+            >{{ block.isEmpty ? '空' : block.displayText }}</pre>
+            <button
+              v-if="block.isTruncated && !fullTextVisible[idx]"
+              class="w-full border-t border-slate-700 bg-slate-900 px-4 py-2 text-left text-xs font-medium text-purple-300 hover:bg-slate-800"
+              @click="showFullText(idx)"
+            >显示完整内容（可能影响页面性能）</button>
+          </template>
         </div>
       </div>
     </aside>

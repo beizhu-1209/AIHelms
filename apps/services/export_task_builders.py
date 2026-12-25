@@ -3,7 +3,8 @@ from datetime import date, datetime, time, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from repositories import agent_repo, mcp_repo, model_repo, skill_repo
-from services import efficiency_service, resource_application_service, usage_log_service
+from repositories.llm_log_repo import LlmLogFilter
+from services import efficiency_service, llm_log_service, resource_application_service, usage_log_service
 
 # 导出行数上限。
 MAX_EXPORT_ROWS = 2000000000
@@ -12,6 +13,10 @@ MAX_EXPORT_ROWS = 2000000000
 def _text(params: dict[str, object], key: str, default: str = "") -> str:
     value = params.get(key)
     return str(value) if value not in (None, "") else default
+
+
+def _client_label(item: dict) -> str:
+    return " ".join(part for part in (item.get("client"), item.get("client_version")) if part)
 
 
 def _int(params: dict[str, object], key: str) -> int | None:
@@ -125,19 +130,22 @@ async def _build_usage_log_rows(
     }
     if export_type == "llm":
         selected_models = _strings(params, "models")
-        result = await usage_log_service.list_llm_logs(
-            session,
-            **common,
+        criteria = LlmLogFilter(
+            start_time=common["start_time"],
+            end_time=common["end_time"],
+            user_id=common["user_id"],
             ai_key_id=_int(params, "ai_key_id"),
             model=None if selected_models else _text(params, "model"),
             models=selected_models,
             provider=_text(params, "provider"),
             status=_text(params, "status"),
+            client=_text(params, "client"),
         )
-        filters = await usage_log_service.llm_filters(session)
+        result = await llm_log_service.list_llm_logs(session, 1, MAX_EXPORT_ROWS, criteria)
+        filters = await llm_log_service.llm_filters(session)
         model_active = {item["value"]: item["active"] for item in filters["models"]}
-        return ['时间', '用户', '部门', 'Key', '模型', '模型是否在用', 'Provider', '状态', '输入Token', '输出Token', '缓存读Token', '缓存写Token', '总Token', '外部输入成本(元)', '外部输出成本(元)', '外部缓存命中成本(元)', '外部缓存创建成本(元)', '外部成本(元)', '内部输入成本(元)', '内部输出成本(元)', '内部缓存命中成本(元)', '内部缓存创建成本(元)', '内部成本(元)', '错误'], [
-            [item["started_at"], _flatten_name(item.get("user")), (item.get("user") or {}).get("department_name", "") if isinstance(item.get("user"), dict) else "", _key_name(item.get("ai_key")), item["model"], "是" if model_active.get(item["model"], False) else "否", item["provider"], item["status"], item["prompt_tokens"], item["completion_tokens"], item["cache_read_tokens"], item["cache_creation_tokens"], item["total_tokens"], item["external_input_cost"], item["external_output_cost"], item["external_cache_read_cost"], item["external_cache_creation_cost"], item["external_cost"], item["internal_input_cost"], item["internal_output_cost"], item["internal_cache_read_cost"], item["internal_cache_creation_cost"], item["internal_cost"], item["error_message"] or ""]
+        return ['时间', '用户', '部门', 'Key', '模型', '模型是否在用', 'Provider', '客户端', '状态', '输入Token', '输出Token', '缓存读Token', '缓存写Token', '总Token', '外部输入成本(元)', '外部输出成本(元)', '外部缓存命中成本(元)', '外部缓存创建成本(元)', '外部成本(元)', '内部输入成本(元)', '内部输出成本(元)', '内部缓存命中成本(元)', '内部缓存创建成本(元)', '内部成本(元)', '错误'], [
+            [item["started_at"], _flatten_name(item.get("user")), (item.get("user") or {}).get("department_name", "") if isinstance(item.get("user"), dict) else "", _key_name(item.get("ai_key")), item["model"], "是" if model_active.get(item["model"], False) else "否", item["provider"], _client_label(item), item["status"], item["prompt_tokens"], item["completion_tokens"], item["cache_read_tokens"], item["cache_creation_tokens"], item["total_tokens"], item["external_input_cost"], item["external_output_cost"], item["external_cache_read_cost"], item["external_cache_creation_cost"], item["external_cost"], item["internal_input_cost"], item["internal_output_cost"], item["internal_cache_read_cost"], item["internal_cache_creation_cost"], item["internal_cost"], item["error_message"] or ""]
             for item in result["items"]
         ]
     if export_type == "mcp":

@@ -1,13 +1,13 @@
 """Web / admin 登录支持用户名或邮箱的测试。"""
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from core.security import get_password_hash
-from exceptions import UnauthorizedError
+from exceptions import ForbiddenError, UnauthorizedError
 from models.db import User
-from services import auth_service
+from services import auth_service, user_service
 
 PASSWORD = "correct-horse"
 
@@ -70,3 +70,54 @@ async def test_authenticate_inactive_user_raises_unauthorized():
     with _patch_finder(_user("alice", "alice@example.com", is_active=False)):
         with pytest.raises(UnauthorizedError, match="账户已被禁用"):
             await auth_service.authenticate(AsyncMock(), "alice@example.com", PASSWORD)
+
+
+@pytest.mark.asyncio
+async def test_ensure_super_admin_existing_user_syncs_env_password():
+    user = _user("admin", "admin@aihelms.local")
+    user.is_super_admin = True
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = user
+    session = AsyncMock()
+    session.execute.return_value = result
+    session_context = MagicMock()
+    session_context.__aenter__ = AsyncMock(return_value=session)
+    session_context.__aexit__ = AsyncMock(return_value=False)
+
+    with patch.object(auth_service, "async_session", return_value=session_context):
+        await auth_service.ensure_super_admin("env-password")
+
+    assert auth_service.verify_password("env-password", user.hashed_password)
+    session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_change_password_super_admin_raises_forbidden():
+    user = _user("admin", "admin@aihelms.local")
+    user.is_super_admin = True
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = user
+    session = AsyncMock()
+    session.execute.return_value = result
+
+    with pytest.raises(ForbiddenError, match="只能通过环境变量修改"):
+        await auth_service.change_password(session, user.id, PASSWORD, "new-password")
+
+    session.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reset_password_super_admin_raises_forbidden(monkeypatch):
+    user = _user("admin", "admin@aihelms.local")
+    user.is_super_admin = True
+    monkeypatch.setattr(
+        user_service.user_repo,
+        "find_user_by_id",
+        AsyncMock(return_value=user),
+    )
+    session = AsyncMock()
+
+    with pytest.raises(ForbiddenError, match="只能通过环境变量修改"):
+        await user_service.reset_password(session, user.id, "new-password")
+
+    session.commit.assert_not_awaited()

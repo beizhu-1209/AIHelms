@@ -4,6 +4,7 @@ general_settings:
   enable_mcp_server: true
   store_model_in_db: true
   store_prompts_in_spend_logs: true
+  maximum_spend_logs_retention_period: "3d"
 
 litellm_settings:
   drop_params: true

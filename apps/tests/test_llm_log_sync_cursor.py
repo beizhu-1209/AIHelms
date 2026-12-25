@@ -55,6 +55,13 @@ async def _insert_spend_logs(
 
 async def _cleanup(session) -> None:
     await session.execute(
+        text(
+            "DELETE FROM aihelms.llm_call_contents WHERE id IN "
+            "(SELECT id FROM aihelms.llm_call_logs WHERE request_id LIKE :p)"
+        ),
+        {"p": f"{TEST_PREFIX}%"},
+    )
+    await session.execute(
         text("DELETE FROM aihelms.llm_call_logs WHERE request_id LIKE :p"),
         {"p": f"{TEST_PREFIX}%"},
     )

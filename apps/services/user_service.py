@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.security import get_password_hash
 from core.time_utils import fmt_local_time
-from exceptions import NotFoundError, ConflictError
+from exceptions import ConflictError, ForbiddenError, NotFoundError
 from models.db import User
 from repositories import model_repo, user_repo
 from services import litellm_client
@@ -132,6 +132,8 @@ async def reset_password(session: AsyncSession, user_id: int, new_password: str)
     user = await user_repo.find_user_by_id(session, user_id)
     if not user:
         raise NotFoundError("user", user_id)
+    if user.is_super_admin:
+        raise ForbiddenError("超级管理员密码只能通过环境变量修改")
     user.hashed_password = get_password_hash(new_password)
     await session.commit()
 

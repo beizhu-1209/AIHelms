@@ -1,61 +1,20 @@
 """使用日志查询 Service。
 
-为 4 个 Tab 提供分页列表 + 详情 + 筛选下拉数据。
+为 MCP / Skill / Agent Tab 提供分页列表 + 详情 + 筛选下拉数据，以及各类日志共用的正文可见性判定。
 """
 
 from datetime import datetime
-from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import settings
 from exceptions import NotFoundError
-from models.db import Agent, AgentUsageLog, LlmCallLog, McpCallLog, SkillUsageLog
+from models.db import Agent, AgentUsageLog, McpCallLog, SkillUsageLog
 from repositories import usage_log_repo, user_repo
 from services.icon_url import resolve_icon_url
 
-# ────────────── LLM ──────────────
-
-async def list_llm_logs(
-    session: AsyncSession,
-    page: int = 1,
-    page_size: int = 20,
-    start_time: datetime | None = None,
-    end_time: datetime | None = None,
-    user_id: int | None = None,
-    ai_key_id: int | None = None,
-    model: str | None = None,
-    models: list[str] | None = None,
-    provider: str | None = None,
-    status: str | None = None,
-) -> dict:
-    total = await usage_log_repo.count_llm_logs(
-        session, start_time, end_time, user_id, ai_key_id, model, models, provider, status
-    )
-    logs = await usage_log_repo.find_llm_logs(
-        session,
-        page,
-        page_size,
-        start_time,
-        end_time,
-        user_id,
-        ai_key_id,
-        model,
-        models,
-        provider,
-        status,
-    )
-    users = await usage_log_repo.load_users(session, [log.user_id for log in logs])
-    keys = await usage_log_repo.load_ai_keys(session, [log.ai_key_id for log in logs])
-    deployments = await usage_log_repo.load_deployments(session, [log.deployment_id for log in logs])
-    return {
-        "items": [_serialize_llm(log, users, keys, deployments.get(log.deployment_id) if log.deployment_id else None) for log in logs],
-        "total": total,
-        "page": page,
-        "page_size": page_size,
-    }
-
+# LLM 调用日志的列表/详情/筛选见 llm_log_service
 
 async def can_view_log_content(session: AsyncSession, current_user: dict) -> bool:
     if settings.log_detail_content_visible_to_admin:
@@ -67,39 +26,6 @@ async def can_view_log_content(session: AsyncSession, current_user: dict) -> boo
     return bool(user and user.is_super_admin)
 
 
-async def get_llm_log(session: AsyncSession, log_id: int, content_visible: bool) -> dict:
-    log = await usage_log_repo.find_llm_log_by_id(session, log_id)
-    if not log:
-        raise NotFoundError("llm_log", log_id)
-    users = await usage_log_repo.load_users(session, [log.user_id])
-    keys = await usage_log_repo.load_ai_keys(session, [log.ai_key_id])
-    deployments = await usage_log_repo.load_deployments(session, [log.deployment_id])
-    deployment = deployments.get(log.deployment_id) if log.deployment_id else None
-    item = _serialize_llm(log, users, keys, deployment)
-    item["deployment"] = deployment
-    item["content_hidden"] = not content_visible
-    item["metadata"] = log.metadata_ if content_visible else None
-    item["messages"] = log.messages if content_visible else None
-    item["response"] = log.response if content_visible else None
-    return item
-
-
-async def llm_filters(session: AsyncSession) -> dict:
-    raw = await usage_log_repo.llm_log_filters(session)
-    users = await usage_log_repo.load_users(session, raw["user_ids"])
-    keys = await usage_log_repo.load_ai_keys(session, raw["ai_key_ids"])
-    return {
-        "users": [users[u] for u in raw["user_ids"] if u in users],
-        "ai_keys": [keys[k] for k in raw["ai_key_ids"] if k in keys],
-        "models": raw["models"],
-        "providers": raw["providers"],
-        "user_key_pairs": [
-            {"user_id": user_id, "ai_key_id": ai_key_id}
-            for user_id, ai_key_id in raw["user_key_pairs"]
-        ],
-    }
-
-
 _LOCAL_TZ = ZoneInfo(settings.timezone)
 
 
@@ -107,81 +33,6 @@ def _fmt_time(dt: datetime | None) -> str | None:
     if not dt:
         return None
     return dt.astimezone(_LOCAL_TZ).strftime("%Y-%m-%d %H:%M:%S")
-
-
-def _decimal(value: object) -> Decimal:
-    return Decimal(str(value or 0))
-
-
-def _format_cost(value: Decimal) -> str:
-    return str(value.quantize(Decimal("0.000001")))
-
-
-def _llm_cost_breakdown(log: LlmCallLog, deployment: dict | None) -> dict[str, str]:
-    zero = _format_cost(Decimal("0"))
-    keys = [
-        "internal_input_cost",
-        "internal_output_cost",
-        "internal_cache_read_cost",
-        "internal_cache_creation_cost",
-        "external_input_cost",
-        "external_output_cost",
-        "external_cache_read_cost",
-        "external_cache_creation_cost",
-    ]
-    empty = {key: zero for key in keys}
-    if not deployment or deployment.get("billing_type") != "token":
-        return empty
-
-    model_info = deployment.get("model_info") or {}
-    if not isinstance(model_info, dict):
-        return empty
-
-    million = Decimal("1000000")
-    cache_read = log.cache_read_tokens or 0
-    cache_creation = log.cache_creation_tokens or 0
-    input_tokens = max((log.prompt_tokens or 0) - cache_read - cache_creation, 0)
-    output_tokens = log.completion_tokens or 0
-    components = {
-        "internal_input_cost": _decimal(model_info.get("internal_input_cost")) * input_tokens / million,
-        "internal_output_cost": _decimal(model_info.get("internal_output_cost")) * output_tokens / million,
-        "internal_cache_read_cost": _decimal(model_info.get("internal_cache_read_cost")) * cache_read / million,
-        "internal_cache_creation_cost": _decimal(model_info.get("internal_cache_creation_cost")) * cache_creation / million,
-        "external_input_cost": _decimal(model_info.get("input_cost")) * input_tokens / million,
-        "external_output_cost": _decimal(model_info.get("output_cost")) * output_tokens / million,
-        "external_cache_read_cost": _decimal(model_info.get("cache_read_cost")) * cache_read / million,
-        "external_cache_creation_cost": _decimal(model_info.get("cache_creation_cost")) * cache_creation / million,
-    }
-    return {key: _format_cost(value) for key, value in components.items()}
-
-
-def _serialize_llm(log: LlmCallLog, users: dict, keys: dict, deployment: dict | None = None) -> dict:
-    user = users.get(log.user_id) if log.user_id else None
-    key = keys.get(log.ai_key_id) if log.ai_key_id else None
-    return {
-        "id": log.id,
-        "request_id": log.request_id,
-        "user": user,
-        "ai_key": key,
-        "model": log.model,
-        "provider": log.provider,
-        "call_type": log.call_type,
-        "status": log.status,
-        "prompt_tokens": log.prompt_tokens,
-        "completion_tokens": log.completion_tokens,
-        "total_tokens": log.total_tokens,
-        "cache_read_tokens": log.cache_read_tokens,
-        "cache_creation_tokens": log.cache_creation_tokens,
-        **_llm_cost_breakdown(log, deployment),
-        "external_cost": str(log.external_cost),
-        "internal_cost": str(log.internal_cost),
-        "duration_ms": log.duration_ms,
-        "ttft_ms": log.ttft_ms,
-        "started_at": _fmt_time(log.started_at),
-        "ended_at": _fmt_time(log.ended_at),
-        "session_id": log.session_id,
-        "error_message": log.error_message,
-    }
 
 
 # ────────────── MCP ──────────────

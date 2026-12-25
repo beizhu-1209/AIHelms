@@ -67,13 +67,23 @@ export interface LlmLog {
   started_at: string
   ended_at: string | null
   session_id: string
+  client: string | null
+  client_version: string | null
   error_message: string | null
 }
 
+/** 无权查看内容时，workspace / task 均为 '***' */
 export interface LlmLogDetail extends LlmLog {
   deployment: { id: number; deploy_name: string } | null
   content_hidden: boolean
-  metadata: Record<string, unknown> | null
+  requester_ip_address: string | null
+  workspace: string | null
+  task: string | null
+}
+
+export interface LlmLogContent {
+  content_hidden: boolean
+  metadata: Record<string, unknown> | string | null
   messages: unknown
   response: unknown
 }
@@ -129,7 +139,9 @@ export interface LlmLogFilters {
   ai_keys: UsageLogAiKey[]
   models: { value: string; active: boolean }[]
   providers: string[]
+  clients: string[]
   user_key_pairs: UsageLogUserKeyPair[]
+  content_visible: boolean
 }
 
 export interface McpLogFilters {

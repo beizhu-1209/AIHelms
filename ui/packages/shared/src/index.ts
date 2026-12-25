@@ -54,11 +54,11 @@ export {
 } from './api/businessScenario'
 export type {
   UsageLogUser, UsageLogAiKey, UsageLogMcpServer, UsageLogSkill, UsageLogAgent,
-  LlmLog, LlmLogDetail, McpLog, McpLogDetail, SkillLog, AgentLog,
+  LlmLog, LlmLogContent, LlmLogDetail, McpLog, McpLogDetail, SkillLog, AgentLog,
   LogListResult, LlmLogFilters, McpLogFilters, SkillLogFilters, AgentLogFilters,
 } from './types/usageLogs'
 export {
-  getLlmLogs, getLlmLogById, getLlmLogFilters,
+  getLlmLogs, getLlmLogById, getLlmLogContent, getLlmLogFilters,
   getMcpLogs, getMcpLogById, getMcpLogFilters,
   getSkillLogs, getSkillLogFilters,
   getAgentLogs, getAgentLogFilters,

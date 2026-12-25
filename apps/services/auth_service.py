@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.database import async_session
 from core.security import create_access_token, get_password_hash, verify_password
 from core.time_utils import fmt_local_time
-from exceptions import NotFoundError, UnauthorizedError
+from exceptions import ForbiddenError, NotFoundError, UnauthorizedError
 from models.db import Permission, Role, RolePermission, User, UserRole
 from repositories import user_repo
 
@@ -79,6 +79,8 @@ async def change_password(session: AsyncSession, user_id: int, old_password: str
     user = result.scalar_one_or_none()
     if not user:
         raise NotFoundError("user", user_id)
+    if user.is_super_admin:
+        raise ForbiddenError("超级管理员密码只能通过环境变量修改")
     if not verify_password(old_password, user.hashed_password):
         raise UnauthorizedError("原密码错误")
     user.hashed_password = get_password_hash(new_password)
@@ -87,15 +89,30 @@ async def change_password(session: AsyncSession, user_id: int, old_password: str
 
 async def ensure_super_admin(password: str) -> None:
     async with async_session() as session:
+        result = await session.execute(
+            select(User).where(User.is_super_admin.is_(True)).limit(1)
+        )
+        super_admin = result.scalar_one_or_none()
+        if super_admin:
+            super_admin.hashed_password = get_password_hash(password)
+            await session.commit()
+            return
+
         result = await session.execute(select(Role).where(Role.name == "super_admin"))
         admin_role = result.scalar_one_or_none()
         if not admin_role:
             return
 
         result = await session.execute(
-            select(UserRole).where(UserRole.role_id == admin_role.id).limit(1)
+            select(User)
+            .join(UserRole, UserRole.user_id == User.id)
+            .where(UserRole.role_id == admin_role.id)
+            .limit(1)
         )
-        if result.scalar_one_or_none():
+        super_admin = result.scalar_one_or_none()
+        if super_admin:
+            super_admin.hashed_password = get_password_hash(password)
+            await session.commit()
             return
 
         result = await session.execute(
@@ -104,6 +121,8 @@ async def ensure_super_admin(password: str) -> None:
         existing_admin = result.scalar_one_or_none()
 
         if existing_admin:
+            existing_admin.hashed_password = get_password_hash(password)
+            existing_admin.is_super_admin = True
             session.add(UserRole(user_id=existing_admin.id, role_id=admin_role.id))
             await session.commit()
             logger.info("assigned super_admin role to existing admin user %d", existing_admin.id)

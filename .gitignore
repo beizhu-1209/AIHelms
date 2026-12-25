@@ -79,6 +79,9 @@ dev/test0525
 # Test reports (local only)
 dev/test/
 
+# 一次性分析脚本与排查笔记（local only）
+dev/analysis/
+
 # playwright test
 
 .playwright*

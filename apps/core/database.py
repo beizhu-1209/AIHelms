@@ -1,6 +1,6 @@
 from collections.abc import AsyncGenerator
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from core.config import settings
@@ -11,6 +11,12 @@ async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit
 # Celery worker 用独立的无池引擎，避免 fork 后 event loop 冲突
 _worker_engine = None
 _worker_session = None
+
+
+def get_worker_engine() -> AsyncEngine:
+    """Celery 任务的无池引擎，用于需要独占连接的场景（如会话级咨询锁）。"""
+    get_worker_session_factory()
+    return _worker_engine
 
 
 def get_worker_session_factory() -> async_sessionmaker:

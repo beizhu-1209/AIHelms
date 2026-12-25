@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.deps import get_current_user, get_db
-from exceptions import NotFoundError, UnauthorizedError
+from exceptions import ForbiddenError, NotFoundError, UnauthorizedError
 from models.auth import ChangePasswordRequest, LoginRequest
 from services import auth_service
 
@@ -45,6 +45,8 @@ async def change_password(
         await auth_service.change_password(session, current_user["id"], req.old_password, req.new_password)
     except UnauthorizedError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except ForbiddenError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     except NotFoundError:
         raise HTTPException(status_code=404, detail="用户不存在")
     return {"code": 200, "message": "密码修改成功", "data": None}

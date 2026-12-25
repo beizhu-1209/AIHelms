@@ -547,10 +547,10 @@ CREATE TABLE IF NOT EXISTS aihelms.mcp_call_logs (
     called_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- LLM 调用日志（从 LiteLLM SpendLogs 定时同步）
+-- LLM 调用信息（从 LiteLLM SpendLogs 定时同步）
 CREATE TABLE IF NOT EXISTS aihelms.llm_call_logs (
     id BIGSERIAL PRIMARY KEY,
-    request_id VARCHAR(500) UNIQUE NOT NULL,
+    request_id VARCHAR(500) NOT NULL,
     user_id BIGINT,
     ai_key_id BIGINT,
     deployment_id BIGINT,
@@ -570,11 +570,14 @@ CREATE TABLE IF NOT EXISTS aihelms.llm_call_logs (
     started_at TIMESTAMPTZ NOT NULL,
     ended_at TIMESTAMPTZ,
     session_id VARCHAR(100),
+    client VARCHAR(64),
+    client_version VARCHAR(64),
+    requester_ip_address VARCHAR(64),
+    workspace VARCHAR(255),
+    task VARCHAR(255),
     error_message TEXT,
-    messages JSONB,
-    response JSONB,
-    metadata JSONB DEFAULT '{}',
-    synced_at TIMESTAMPTZ DEFAULT NOW()
+    synced_at TIMESTAMPTZ DEFAULT NOW(),
+    CONSTRAINT llm_call_logs_request_id_key UNIQUE (request_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_llm_logs_started_at ON aihelms.llm_call_logs(started_at DESC);
@@ -582,6 +585,51 @@ CREATE INDEX IF NOT EXISTS idx_llm_logs_user ON aihelms.llm_call_logs(user_id);
 CREATE INDEX IF NOT EXISTS idx_llm_logs_ai_key ON aihelms.llm_call_logs(ai_key_id);
 CREATE INDEX IF NOT EXISTS idx_llm_logs_model ON aihelms.llm_call_logs(model);
 CREATE INDEX IF NOT EXISTS idx_llm_logs_status ON aihelms.llm_call_logs(status);
+CREATE INDEX IF NOT EXISTS idx_llm_logs_client ON aihelms.llm_call_logs(client);
+
+-- LLM 调用内容（请求/返回正文与 LiteLLM 原始 metadata），id 等于 llm_call_logs.id
+-- 升级环境中此表由原 llm_call_logs 改名而来，另有不再读写的历史调用信息列，见 docker/db/split-llm-logs.sh
+CREATE TABLE IF NOT EXISTS aihelms.llm_call_contents (
+    id BIGINT PRIMARY KEY,
+    messages JSONB,
+    response JSONB,
+    metadata JSONB
+);
+
+-- LLM 客户端识别规则，与 migrations/020_create_llm_client_rules.sql 保持一致
+CREATE TABLE IF NOT EXISTS aihelms.llm_client_rules (
+    id BIGSERIAL PRIMARY KEY,
+    client VARCHAR(64) NOT NULL,
+    client_type VARCHAR(16),
+    match_source VARCHAR(20) NOT NULL DEFAULT 'user_agent',
+    pattern VARCHAR(255) NOT NULL,
+    version_pattern VARCHAR(255),
+    priority INT NOT NULL DEFAULT 100,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE (client, match_source)
+);
+
+INSERT INTO aihelms.llm_client_rules (client, client_type, match_source, pattern, version_pattern, priority) VALUES
+    ('AIHelms Desktop', 'desktop', 'reported_client', '^AI ?Helms Desktop', '^AI ?Helms Desktop[ /]+v?(\d[0-9A-Za-z.+-]*)', 10),
+    ('Codex Desktop', 'desktop', 'user_agent', 'codex[ _-]?desktop', '^codex[ _-]?desktop/v?(\d[0-9A-Za-z.+-]*)', 20),
+    ('Codex CLI', 'cli', 'user_agent', 'codex', '^codex[0-9A-Za-z_-]*/v?(\d[0-9A-Za-z.+-]*)', 21),
+    ('Claude Desktop', 'desktop', 'user_agent', 'claude[ _-]?desktop', '^claude[ _-]?desktop/v?(\d[0-9A-Za-z.+-]*)', 30),
+    ('Claude CLI', 'cli', 'user_agent', 'claude', '^claude[0-9A-Za-z_-]*/v?(\d[0-9A-Za-z.+-]*)', 31),
+    ('DeepSeek Harness', NULL, 'user_agent', 'deepseek-harness', '^deepseek-harness/v?(\d[0-9A-Za-z.+-]*)', 40),
+    ('WorkBuddy', NULL, 'user_agent', 'workbuddy', '^workbuddy/v?(\d[0-9A-Za-z.+-]*)', 50),
+    ('Zcode', NULL, 'user_agent', 'zcode', '^zcode/v?(\d[0-9A-Za-z.+-]*)', 60),
+    ('OpenCode', NULL, 'user_agent', 'opencode', '^opencode/(?:[a-z]+/)?v?(\d[0-9A-Za-z.+-]*)', 70),
+    ('PI', NULL, 'user_agent', '(^|[/\s_-])pi([/\s_-]|$)', '^pi/v?(\d[0-9A-Za-z.+-]*)', 80)
+ON CONFLICT (client, match_source) DO NOTHING;
+
+-- LLM 日志同步时因数据异常无法入库而跳过的记录，与 migrations/021_create_llm_log_sync_skips.sql 保持一致
+CREATE TABLE IF NOT EXISTS aihelms.llm_log_sync_skips (
+    request_id VARCHAR(500) PRIMARY KEY,
+    reason TEXT NOT NULL,
+    skipped_at TIMESTAMPTZ DEFAULT NOW()
+);
 
 -- LiteLLM creates public."LiteLLM_SpendLogs" via its own migrations.
 -- The cursor index used by llm_log sync is managed by migration

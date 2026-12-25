@@ -5,7 +5,7 @@ export default mergeConfig(viteConfig, defineConfig({
   test: {
     environment: 'node',
     testTransformMode: {
-      web: ['**/tests/ProviderManage.test.ts'],
+      web: ['**/tests/ProviderManage.test.ts', '**/tests/LogDrawer.test.ts'],
     },
   },
 }))
